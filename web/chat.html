@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptiBot (mini-clone)</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<style>
+  :root { --green: #10b981; --ink: #1f2937; --muted: #6b7280; --bg: #f3f4f6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink);
+         background: var(--bg); display: flex; justify-content: center; min-height: 100vh; }
+  .panel { width: min(760px, 100%); display: flex; flex-direction: column; background: #fff;
+           box-shadow: 0 10px 30px rgba(0,0,0,.08); min-height: 100vh; }
+  header { background: linear-gradient(135deg, #10b981, #06b6d4); color: #fff; padding: 18px 22px; }
+  header h1 { margin: 0; font-size: 18px; }
+  header p { margin: 4px 0 0; font-size: 13px; opacity: .9; }
+  #log { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 88%; padding: 12px 14px; border-radius: 14px; }
+  .user { align-self: flex-end; background: var(--green); color: #fff; border-bottom-right-radius: 4px; }
+  .bot { align-self: flex-start; background: #f9fafb; border: 1px solid #e5e7eb; border-bottom-left-radius: 4px; }
+  .bot p { margin: 0 0 8px; } .bot p:last-child { margin-bottom: 0; }
+  .bot ul { margin: 4px 0 8px; padding-left: 20px; }
+  .bot a { color: #0e7490; word-break: break-all; }
+  .sources { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #d1d5db; font-size: 13px; color: var(--muted); }
+  .sources a { display: block; }
+  .typing { color: var(--muted); font-style: italic; }
+  .suggest { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 12px; }
+  .suggest button { border: 1px solid #d1d5db; background: #fff; border-radius: 999px; padding: 6px 12px;
+                    cursor: pointer; font-size: 13px; color: var(--ink); }
+  form { display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid #e5e7eb; }
+  input { flex: 1; padding: 12px 14px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 15px; }
+  input:focus { outline: 2px solid var(--green); border-color: transparent; }
+  form button { background: var(--green); color: #fff; border: 0; border-radius: 10px; padding: 0 18px;
+                font-weight: 600; cursor: pointer; }
+  form button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <header>
+    <h1>OptiBot</h1>
+    <p>Answers from the OptiSigns Help Center (Gemini File Search)</p>
+  </header>
+  <div id="log">
+    <div class="msg bot">Hi, I'm OptiBot. Ask me anything about OptiSigns, like "How do I add a YouTube video?"</div>
+  </div>
+  <div class="suggest" id="suggest">
+    <button>How do I add a YouTube video?</button>
+    <button>How do I pair a screen?</button>
+    <button>How do I create a playlist?</button>
+  </div>
+  <form id="form">
+    <input id="q" placeholder="Type your message here..." autocomplete="off" autofocus>
+    <button id="send">Send</button>
+  </form>
+</div>
+<script>
+const log = document.getElementById('log'), form = document.getElementById('form'),
+      input = document.getElementById('q'), send = document.getElementById('send');
+const history = [];
+
+function render(md) {
+  // Make bare "Article URL: https://..." lines clickable.
+  md = md.replace(/(Article URL:\s*)(https?:\/\/\S+)/g, '$1[$2]($2)');
+  return DOMPurify.sanitize(marked.parse(md));
+}
+function add(cls, html) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls; div.innerHTML = html;
+  log.appendChild(div); log.scrollTop = log.scrollHeight; return div;
+}
+async function askBot(question) {
+  add('user', DOMPurify.sanitize(question.replace(/</g, '&lt;')));
+  const pending = add('bot typing', 'Searching the docs…');
+  send.disabled = true;
+  try {
+    const res = await fetch('/api/ask', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ question, history }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    let html = render(data.answer);
+    const linked = data.sources.filter(s => s.url);
+    if (linked.length) {
+      html += '<div class="sources">Retrieved articles:' + linked.map(s =>
+        `<a href="${s.url}" target="_blank" rel="noopener">${s.url}</a>`).join('') + '</div>';
+    }
+    pending.className = 'msg bot'; pending.innerHTML = DOMPurify.sanitize(html, {ADD_ATTR: ['target']});
+    history.push({ role: 'user', text: question }, { role: 'model', text: data.answer });
+  } catch (e) {
+    pending.className = 'msg bot'; pending.textContent = 'Error: ' + e.message;
+  } finally {
+    send.disabled = false; input.focus(); log.scrollTop = log.scrollHeight;
+  }
+}
+form.addEventListener('submit', e => {
+  e.preventDefault(); const q = input.value.trim(); if (!q) return;
+  input.value = ''; askBot(q);
+});
+document.getElementById('suggest').addEventListener('click', e => {
+  if (e.target.tagName === 'BUTTON') askBot(e.target.textContent);
+});
+</script>
+</body>
+</html>
